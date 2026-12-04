@@ -3,5 +3,5 @@
 __pycache__/
 *.pyc
 *.db
-*.y[cod]
+*.py[cod]
 *.streamlit/secrets.toml

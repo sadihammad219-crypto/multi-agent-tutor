@@ -31,6 +31,7 @@ def run_learning_session(
     student_name: str,
     topic: str,
     learning_level: str = "beginner",
+    memory_context: str = "No previous learning history.",
 ):
     """
     Execute one complete teaching and quiz session.
@@ -49,6 +50,7 @@ def run_learning_session(
             "student_name": student_name,
             "topic": topic,
             "learning_level": learning_level,
+            "memory_context": memory_context,
         }
     )
 
