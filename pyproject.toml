@@ -1,0 +1,22 @@
+[project]
+name = "leo-multi-agent-tutor"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "sadihammad219-crypto", email = "sadihammad219@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "crewai[google-genai]>=1.15.49",
+    "python-dotenv>=1.2.4",
+    "pyyaml>=6.0.4",
+    "streamlit>=1.68.0",
+]
+
+[project.scripts]
+leo-multi-agent-tutor = "leo_multi_agent_tutor:main"
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14.0"]
+build-backend = "uv_build"
