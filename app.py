@@ -1,8 +1,8 @@
 
-import streamlit as st
 import json
-
 from concurrent.futures import ThreadPoolExecutor
+
+import streamlit as st
 
 from src.crew import run_learning_session, run_evaluation
 from src.feedback_loop import run_reteaching_session
@@ -26,18 +26,53 @@ from src.activity_listener import (
 )
 
 
-# ==================================
-# BACKGROUND EXECUTOR
-# ==================================
+# ==========================================
+# PAGE CONFIGURATION
+# ==========================================
 
-_ACTIVITY_EXECUTOR = ThreadPoolExecutor(max_workers=1)
+st.set_page_config(
+    page_title="Leo AI Tutor",
+    page_icon="📘",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 
 
-# ==================================
+# ==========================================
+# SHARED BACKGROUND EXECUTOR
+# ==========================================
+
+@st.cache_resource
+def get_activity_executor():
+    """
+    Create one shared executor.
+    It remains available across Streamlit reruns.
+    """
+    return ThreadPoolExecutor(max_workers=1)
+
+
+_ACTIVITY_EXECUTOR = get_activity_executor()
+
+
+# ==========================================
+# DATABASE INITIALIZATION
+# ==========================================
+
+initialize_database()
+
+
+# ==========================================
 # LIVE AGENT ACTIVITY TRACKER
-# ==================================
+# ==========================================
 
 def run_with_live_activity(operation, title):
+    """
+    Run a CrewAI operation in a background thread.
+
+    Streamlit UI updates remain on the main thread.
+    Background workers only execute the supplied
+    Python operation and publish CrewAI events.
+    """
 
     clear_activity_events()
 
@@ -47,18 +82,20 @@ def run_with_live_activity(operation, title):
 
         activity_placeholder = st.empty()
 
+        # Start the operation in the background
         future = _ACTIVITY_EXECUTOR.submit(operation)
 
         def display_event(event):
 
-            event_type = event["event_type"]
-            agent = event["agent"]
-            task = event["task"]
+            event_type = event.get("event_type", "")
+            agent = event.get("agent", "Unknown Agent")
+            task = event.get("task", "Agent task")
             timestamp = event.get("timestamp", "")
 
             if event_type == "started":
 
                 icon = "🟡"
+
                 message = (
                     f"{icon} **{agent}** started — {task} "
                     f"`{timestamp}`"
@@ -67,6 +104,7 @@ def run_with_live_activity(operation, title):
             elif event_type == "completed":
 
                 icon = "🟢"
+
                 message = (
                     f"{icon} **{agent}** completed — {task} "
                     f"`{timestamp}`"
@@ -75,6 +113,7 @@ def run_with_live_activity(operation, title):
             else:
 
                 icon = "🔴"
+
                 message = (
                     f"{icon} **{agent}** failed — {task}\n\n"
                     f"Error: {event.get('error', 'Unknown error')}"
@@ -86,15 +125,15 @@ def run_with_live_activity(operation, title):
                 "\n\n".join(activity_lines[-15:])
             )
 
-        # Receive events while the background task runs
+        # Continuously receive events while agents work
         while not future.done():
 
             event = get_activity_event(timeout=0.2)
 
-            if event:
+            if event is not None:
                 display_event(event)
 
-        # Read remaining events after execution
+        # Drain events emitted near completion
         while True:
 
             event = get_activity_event(timeout=0.15)
@@ -104,6 +143,7 @@ def run_with_live_activity(operation, title):
 
             display_event(event)
 
+        # Retrieve the background result
         try:
 
             result = future.result()
@@ -127,63 +167,32 @@ def run_with_live_activity(operation, title):
         return result
 
 
-# ==================================
-# PAGE CONFIGURATION
-# ==================================
-
-st.set_page_config(
-    page_title="Leo AI Tutor",
-    page_icon="📘",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
-
-
-# ==================================
-# DATABASE INITIALIZATION
-# ==================================
-
-initialize_database()
-
-
-# ==================================
+# ==========================================
 # SESSION STATE INITIALIZATION
-# ==================================
+# ==========================================
 
-if "student_history" not in st.session_state:
-    st.session_state.student_history = None
+DEFAULT_SESSION_STATE = {
+    "student_history": None,
+    "student_name": "",
+    "lesson": None,
+    "quiz": None,
+    "current_topic": "",
+    "learning_level": "beginner",
+    "evaluation_report": None,
+    "evaluation_saved": False,
+    "reteaching_attempts": 0,
+    "quiz_version": 0,
+}
 
-if "student_name" not in st.session_state:
-    st.session_state.student_name = ""
+for key, default_value in DEFAULT_SESSION_STATE.items():
 
-if "lesson" not in st.session_state:
-    st.session_state.lesson = None
-
-if "quiz" not in st.session_state:
-    st.session_state.quiz = None
-
-if "current_topic" not in st.session_state:
-    st.session_state.current_topic = ""
-
-if "learning_level" not in st.session_state:
-    st.session_state.learning_level = "beginner"
-
-if "evaluation_report" not in st.session_state:
-    st.session_state.evaluation_report = None
-
-if "evaluation_saved" not in st.session_state:
-    st.session_state.evaluation_saved = False
-
-if "reteaching_attempts" not in st.session_state:
-    st.session_state.reteaching_attempts = 0
-
-if "quiz_version" not in st.session_state:
-    st.session_state.quiz_version = 0
+    if key not in st.session_state:
+        st.session_state[key] = default_value
 
 
-# ==================================
-# SIDEBAR
-# ==================================
+# ==========================================
+# SIDEBAR — STUDENT PROFILE
+# ==========================================
 
 with st.sidebar:
 
@@ -200,6 +209,7 @@ with st.sidebar:
         profile_name = st.text_input(
             "Student Name",
             placeholder="Enter your name",
+            value=st.session_state.student_name,
         )
 
         profile_submitted = st.form_submit_button(
@@ -215,10 +225,30 @@ with st.sidebar:
 
         else:
 
-            st.session_state.student_name = profile_name.strip()
+            new_student_name = profile_name.strip()
 
-            st.session_state.student_history = get_student_history(
-                profile_name.strip()
+            # Reset student-specific information
+            # when the active student changes.
+            if new_student_name != st.session_state.student_name:
+
+                st.session_state.lesson = None
+                st.session_state.quiz = None
+
+                st.session_state.current_topic = ""
+                st.session_state.learning_level = "beginner"
+
+                st.session_state.evaluation_report = None
+                st.session_state.evaluation_saved = False
+
+                st.session_state.reteaching_attempts = 0
+
+                # New widget key namespace
+                st.session_state.quiz_version += 1
+
+            st.session_state.student_name = new_student_name
+
+            st.session_state.student_history = (
+                get_student_history(new_student_name)
             )
 
             st.rerun()
@@ -228,9 +258,9 @@ with st.sidebar:
     st.caption("Powered by CrewAI + Gemini + SQLite")
 
 
-# ==================================
+# ==========================================
 # MAIN DASHBOARD
-# ==================================
+# ==========================================
 
 st.title("Welcome to Leo AI Tutor")
 
@@ -267,6 +297,7 @@ elif history["student"] is None:
 else:
 
     student = history["student"]
+
     sessions = history["sessions"]
 
     st.subheader(
@@ -277,9 +308,9 @@ else:
         f"Learning level: {student['learning_level']}"
     )
 
-    # ------------------------------
+    # --------------------------------------
     # STUDENT STATISTICS
-    # ------------------------------
+    # --------------------------------------
 
     total_sessions = len(sessions)
 
@@ -288,7 +319,8 @@ else:
     latest_score = (
         f"{latest_session['quiz_score']:.0f}/"
         f"{latest_session['total_marks']:.0f}"
-        if latest_session else "N/A"
+        if latest_session
+        else "N/A"
     )
 
     needs_reteaching = (
@@ -316,9 +348,9 @@ else:
 
     st.divider()
 
-    # ------------------------------
+    # --------------------------------------
     # LEARNING HISTORY
-    # ------------------------------
+    # --------------------------------------
 
     st.subheader("📚 Learning History")
 
@@ -352,15 +384,16 @@ else:
             hide_index=True,
         )
 
-        # ------------------------------
-        # LATEST WEAK AREAS
-        # ------------------------------
+        # ----------------------------------
+        # WEAK AREAS
+        # ----------------------------------
 
         st.subheader("🎯 Areas to Improve")
 
         if latest_session["weak_areas"]:
 
             for area in latest_session["weak_areas"]:
+
                 st.warning(area)
 
         else:
@@ -369,13 +402,14 @@ else:
                 "No weak areas identified in the latest evaluation."
             )
 
-        # ------------------------------
-        # LATEST STRENGTHS
-        # ------------------------------
+        # ----------------------------------
+        # STRENGTHS
+        # ----------------------------------
 
         st.subheader("💪 Your Strengths")
 
         for strength in latest_session["strengths"]:
+
             st.success(strength)
 
     else:
@@ -383,9 +417,9 @@ else:
         st.info("No learning sessions found yet.")
 
 
-# ==================================
+# ==========================================
 # LEARNING WORKSPACE
-# ==================================
+# ==========================================
 
 st.divider()
 
@@ -425,40 +459,68 @@ else:
 
         else:
 
-            student_name = st.session_state.student_name
-
-            # Reset previous learning session
-            st.session_state.lesson = None
-            st.session_state.quiz = None
-
-            st.session_state.evaluation_report = None
-            st.session_state.evaluation_saved = False
-
-            st.session_state.reteaching_attempts = 0
-            st.session_state.quiz_version = 0
-
-            st.session_state.current_topic = topic.strip()
-            st.session_state.learning_level = learning_level
-
             try:
 
-                # Retrieve previous student memory
-                history = get_student_history(student_name)
+                # ----------------------------------
+                # CAPTURE DATA ON MAIN THREAD
+                # ----------------------------------
+
+                learning_student_name = (
+                    st.session_state.student_name
+                )
+
+                learning_topic = topic.strip()
+
+                learning_level_value = learning_level
+
+                # ----------------------------------
+                # RESET PREVIOUS LEARNING SESSION
+                # ----------------------------------
+
+                st.session_state.lesson = None
+                st.session_state.quiz = None
+
+                st.session_state.evaluation_report = None
+                st.session_state.evaluation_saved = False
+
+                st.session_state.reteaching_attempts = 0
+
+                # Use a fresh quiz widget namespace
+                st.session_state.quiz_version += 1
+
+                st.session_state.current_topic = learning_topic
+
+                st.session_state.learning_level = learning_level_value
+
+                # ----------------------------------
+                # RETRIEVE STUDENT MEMORY
+                # ----------------------------------
+
+                student_memory = get_student_history(
+                    learning_student_name
+                )
 
                 memory_context = json.dumps(
-                    history,
+                    student_memory,
                     ensure_ascii=False,
                     indent=2,
                     default=str,
                 )
 
-                # Execute learning crew in background
+                # ----------------------------------
+                # RUN LEARNING CREW
+                # ----------------------------------
+
                 result = run_with_live_activity(
 
                     operation=lambda: run_learning_session(
-                        student_name=student_name,
-                        topic=st.session_state.current_topic,
-                        learning_level=st.session_state.learning_level,
+
+                        student_name=learning_student_name,
+
+                        topic=learning_topic,
+
+                        learning_level=learning_level_value,
+
                         memory_context=memory_context,
                     ),
 
@@ -468,10 +530,20 @@ else:
                     ),
                 )
 
+                # ----------------------------------
+                # EXTRACT STRUCTURED OUTPUTS
+                # ----------------------------------
+
+                if not result.tasks_output:
+
+                    raise RuntimeError(
+                        "Learning crew returned no task outputs."
+                    )
+
                 lesson = None
+
                 quiz = None
 
-                # Extract structured agent outputs
                 for task_output in result.tasks_output:
 
                     output = task_output.pydantic
@@ -484,13 +556,21 @@ else:
 
                         quiz = output
 
-                if lesson is None or quiz is None:
+                if lesson is None:
 
                     raise RuntimeError(
-                        "Lesson or quiz generation failed."
+                        "Lesson generation failed."
                     )
 
+                if quiz is None:
+
+                    raise RuntimeError(
+                        "Quiz generation failed."
+                    )
+
+                # Store results on Streamlit main thread
                 st.session_state.lesson = lesson
+
                 st.session_state.quiz = quiz
 
                 st.success(
@@ -504,9 +584,9 @@ else:
                 )
 
 
-# ==================================
+# ==========================================
 # DISPLAY GENERATED LESSON
-# ==================================
+# ==========================================
 
 if st.session_state.lesson is not None:
 
@@ -520,6 +600,10 @@ if st.session_state.lesson is not None:
 
     st.write(lesson.overview)
 
+    # --------------------------------------
+    # DETAILED EXPLANATION
+    # --------------------------------------
+
     with st.expander(
         "Detailed Explanation",
         expanded=True,
@@ -527,27 +611,42 @@ if st.session_state.lesson is not None:
 
         st.markdown(lesson.detailed_explanation)
 
+    # --------------------------------------
+    # KEY CONCEPTS
+    # --------------------------------------
+
     st.subheader("Key Concepts")
 
     for concept in lesson.key_concepts:
+
         st.markdown(f"- {concept}")
+
+    # --------------------------------------
+    # EXAMPLES
+    # --------------------------------------
 
     st.subheader("Practical Examples")
 
     for example in lesson.examples:
+
         st.markdown(f"- {example}")
+
+    # --------------------------------------
+    # MISCONCEPTIONS
+    # --------------------------------------
 
     st.subheader("Common Misconceptions")
 
     for misconception in lesson.common_misconceptions:
+
         st.warning(misconception)
 
     st.info(f"📌 Recap: {lesson.recap}")
 
 
-# ==================================
+# ==========================================
 # INTERACTIVE STUDENT QUIZ
-# ==================================
+# ==========================================
 
 if st.session_state.quiz is not None:
 
@@ -578,15 +677,17 @@ if st.session_state.quiz is not None:
 
             st.write(question.question)
 
+            answer_key = (
+                f"answer_{quiz_version}_"
+                f"{question.question_id}"
+            )
+
             if question.question_type == "mcq":
 
                 selected = st.radio(
                     "Select your answer",
                     options=question.choices,
-                    key=(
-                        f"answer_{quiz_version}_"
-                        f"{question.question_id}"
-                    ),
+                    key=answer_key,
                     index=None,
                 )
 
@@ -596,10 +697,7 @@ if st.session_state.quiz is not None:
 
                 answer = st.text_area(
                     "Write your answer",
-                    key=(
-                        f"answer_{quiz_version}_"
-                        f"{question.question_id}"
-                    ),
+                    key=answer_key,
                     placeholder="Type your answer here...",
                 )
 
@@ -614,13 +712,23 @@ if st.session_state.quiz is not None:
 
     if quiz_submitted:
 
+        # ----------------------------------
+        # VALIDATE ANSWERS
+        # ----------------------------------
+
         missing_answers = [
 
             question_id
 
             for question_id, answer in answers.items()
 
-            if not answer or not answer.strip()
+            if (
+                answer is None
+                or (
+                    isinstance(answer, str)
+                    and not answer.strip()
+                )
+            )
         ]
 
         if missing_answers:
@@ -631,26 +739,58 @@ if st.session_state.quiz is not None:
 
         else:
 
-            # Convert student answers into JSON
-            answers_json = json.dumps(
-                answers,
-                ensure_ascii=False,
-            )
-
             try:
 
-                # Run Evaluator Agent with live activity
+                # ----------------------------------
+                # CAPTURE ALL DATA ON MAIN THREAD
+                # ----------------------------------
+
+                evaluation_student_name = (
+                    st.session_state.student_name
+                )
+
+                evaluation_topic = (
+                    st.session_state.current_topic
+                )
+
+                evaluation_level = (
+                    st.session_state.learning_level
+                )
+
+                evaluation_quiz_json = (
+                    quiz.model_dump_json()
+                )
+
+                answers_json = json.dumps(
+                    answers,
+                    ensure_ascii=False,
+                )
+
+                # ----------------------------------
+                # RUN EVALUATOR AGENT
+                # ----------------------------------
+
                 evaluation_result = run_with_live_activity(
 
                     operation=lambda: run_evaluation(
-                        student_name=st.session_state.student_name,
-                        topic=st.session_state.current_topic,
-                        quiz_json=quiz.model_dump_json(),
+
+                        student_name=evaluation_student_name,
+
+                        topic=evaluation_topic,
+
+                        quiz_json=evaluation_quiz_json,
+
                         answers_json=answers_json,
                     ),
 
                     title="Evaluator is checking your answers...",
                 )
+
+                if not evaluation_result.tasks_output:
+
+                    raise RuntimeError(
+                        "Evaluator returned no task output."
+                    )
 
                 report = (
                     evaluation_result.tasks_output[0].pydantic
@@ -662,7 +802,10 @@ if st.session_state.quiz is not None:
                         "Invalid evaluation report."
                     )
 
-                # Calculate marks
+                # ----------------------------------
+                # CALCULATE MARKS
+                # ----------------------------------
+
                 total_awarded = sum(
                     item.marks_awarded
                     for item in report.question_results
@@ -673,16 +816,19 @@ if st.session_state.quiz is not None:
                     for item in report.question_results
                 )
 
-                # Save learning history to SQLite
+                # ----------------------------------
+                # SAVE EVALUATION TO SQLITE
+                # ----------------------------------
+
                 if not st.session_state.evaluation_saved:
 
                     save_learning_session(
 
-                        student_name=st.session_state.student_name,
+                        student_name=evaluation_student_name,
 
-                        topic=st.session_state.current_topic,
+                        topic=evaluation_topic,
 
-                        learning_level=st.session_state.learning_level,
+                        learning_level=evaluation_level,
 
                         quiz_score=total_awarded,
 
@@ -697,13 +843,14 @@ if st.session_state.quiz is not None:
 
                     st.session_state.evaluation_saved = True
 
-                    # Refresh dashboard history
+                    # Refresh student history
                     st.session_state.student_history = (
                         get_student_history(
-                            st.session_state.student_name
+                            evaluation_student_name
                         )
                     )
 
+                # Store report on main thread
                 st.session_state.evaluation_report = report
 
                 st.success("Evaluation completed!")
@@ -715,9 +862,9 @@ if st.session_state.quiz is not None:
                 )
 
 
-# ==================================
+# ==========================================
 # DISPLAY EVALUATION REPORT
-# ==================================
+# ==========================================
 
 if st.session_state.evaluation_report is not None:
 
@@ -726,6 +873,10 @@ if st.session_state.evaluation_report is not None:
     st.divider()
 
     st.header("📊 Your Evaluation Report")
+
+    # --------------------------------------
+    # SCORE CALCULATION
+    # --------------------------------------
 
     total_awarded = sum(
         item.marks_awarded
@@ -738,10 +889,14 @@ if st.session_state.evaluation_report is not None:
     )
 
     percentage = (
-        total_awarded / total_possible * 100
+        (total_awarded / total_possible) * 100
         if total_possible > 0
         else 0
     )
+
+    # --------------------------------------
+    # SCORE CARDS
+    # --------------------------------------
 
     col1, col2, col3 = st.columns(3)
 
@@ -760,13 +915,11 @@ if st.session_state.evaluation_report is not None:
         "Yes" if report.needs_reteaching else "No",
     )
 
-    st.progress(
-        percentage / 100
-    )
+    st.progress(percentage / 100)
 
-    # ------------------------------
+    # --------------------------------------
     # QUESTION-WISE FEEDBACK
-    # ------------------------------
+    # --------------------------------------
 
     st.subheader("Question-wise Feedback")
 
@@ -787,35 +940,37 @@ if st.session_state.evaluation_report is not None:
 
             st.write(item.feedback)
 
-    # ------------------------------
+    # --------------------------------------
     # STRENGTHS
-    # ------------------------------
+    # --------------------------------------
 
     st.subheader("💪 Strengths")
 
     for strength in report.strengths:
+
         st.success(strength)
 
-    # ------------------------------
+    # --------------------------------------
     # WEAK AREAS
-    # ------------------------------
+    # --------------------------------------
 
     st.subheader("🎯 Areas to Improve")
 
     for area in report.areas_to_improve:
+
         st.warning(area)
 
-    # ------------------------------
+    # --------------------------------------
     # OVERALL FEEDBACK
-    # ------------------------------
+    # --------------------------------------
 
     st.subheader("📝 Overall Feedback")
 
     st.write(report.overall_feedback)
 
-    # ==================================
+    # ======================================
     # PERSONALIZED RE-TEACHING
-    # ==================================
+    # ======================================
 
     if report.needs_reteaching:
 
@@ -826,29 +981,59 @@ if st.session_state.evaluation_report is not None:
                 "Additional teaching is recommended."
             )
 
-            if st.button(
+            reteaching_clicked = st.button(
                 "📚 Re-teach My Weak Areas",
                 key=f"reteach_{st.session_state.reteaching_attempts}",
                 use_container_width=True,
-            ):
+            )
+
+            if reteaching_clicked:
+
+                reteaching_successful = False
 
                 try:
 
-                    # Re-teaching agents run in background
+                    # ----------------------------------
+                    # CAPTURE VALUES ON MAIN THREAD
+                    # ----------------------------------
+
+                    reteach_student_name = (
+                        st.session_state.student_name
+                    )
+
+                    reteach_topic = (
+                        st.session_state.current_topic
+                    )
+
+                    reteach_level = (
+                        st.session_state.learning_level
+                    )
+
+                    reteach_previous_lesson = (
+                        st.session_state.lesson
+                    )
+
+                    # Capture the current report
+                    reteach_report = report
+
+                    # ----------------------------------
+                    # RUN RE-TEACHING CREW
+                    # ----------------------------------
+
                     remedial_lesson, new_quiz = (
                         run_with_live_activity(
 
                             operation=lambda: run_reteaching_session(
 
-                                student_name=st.session_state.student_name,
+                                student_name=reteach_student_name,
 
-                                topic=st.session_state.current_topic,
+                                topic=reteach_topic,
 
-                                learning_level=st.session_state.learning_level,
+                                learning_level=reteach_level,
 
-                                evaluation_report=report,
+                                evaluation_report=reteach_report,
 
-                                previous_lesson=st.session_state.lesson,
+                                previous_lesson=reteach_previous_lesson,
                             ),
 
                             title=(
@@ -858,32 +1043,50 @@ if st.session_state.evaluation_report is not None:
                         )
                     )
 
-                    # Update lesson and quiz
+                    # ----------------------------------
+                    # VALIDATE NEW OUTPUTS
+                    # ----------------------------------
+
+                    if not isinstance(remedial_lesson, LessonOutput):
+
+                        raise RuntimeError(
+                            "Invalid remedial lesson."
+                        )
+
+                    if not isinstance(new_quiz, QuizOutput):
+
+                        raise RuntimeError(
+                            "Invalid reassessment quiz."
+                        )
+
+                    # ----------------------------------
+                    # UPDATE SESSION STATE
+                    # ----------------------------------
+
                     st.session_state.lesson = remedial_lesson
 
                     st.session_state.quiz = new_quiz
 
-                    # Prepare a fresh assessment
+                    # New quiz requires new widget keys
                     st.session_state.quiz_version += 1
 
                     st.session_state.reteaching_attempts += 1
 
-                    # Reset previous evaluation
                     st.session_state.evaluation_report = None
 
                     st.session_state.evaluation_saved = False
 
-                    st.success(
-                        "New lesson and assessment are ready!"
-                    )
-
-                    st.rerun()
+                    reteaching_successful = True
 
                 except Exception as error:
 
                     st.error(
                         f"Re-teaching failed: {error}"
                     )
+
+                if reteaching_successful:
+
+                    st.rerun()
 
         else:
 
