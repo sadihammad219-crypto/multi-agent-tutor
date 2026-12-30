@@ -2,7 +2,16 @@
 
 An AI-powered, personalized learning assistant built with **Python, CrewAI, Gemini, Streamlit, and SQLite**. Leo coordinates multiple specialized AI agents to plan lessons, explain concepts, generate quizzes, evaluate student answers, and provide targeted re-teaching when a learner needs more support.
 
-> **Project status:** Core multi-agent workflow, persistent student learning history, feedback-based re-teaching, Streamlit interface, and live agent activity tracking are implemented. Demo video and screenshots will be added before final submission.
+![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white) ![CrewAI](https://img.shields.io/badge/CrewAI-C2410C?style=flat-square) ![Gemini](https://img.shields.io/badge/Gemini-8E75B2?style=flat-square&logo=googlegemini&logoColor=white) ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=flat-square&logo=streamlit&logoColor=white) ![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white)
+
+## Project at a glance
+
+- **4 specialized agents:** Coordinator, Explainer, Quiz Master and Evaluator.
+- **Adaptive feedback:** persistent learner history, question-level evaluation and targeted revision.
+- **Interactive system:** Streamlit UI plus agent activity events and structured Pydantic outputs.
+- **Review:** [Architecture](docs/architecture.md) · [Agent workflow](docs/agents_workflow.md) · [Application](app.py) · [Agent logic](src/)
+
+**Status:** Core learning workflow implemented; public demo media and comprehensive automated test coverage are not currently included.
 
 ---
 
@@ -120,10 +129,8 @@ The SQLite database is local application data. It should not be committed to the
 
 ### 1. Clone the repository
 
-Replace `http://github.com/sadihammad219-crypto/multi-agent-tutor` with the URL of your GitHub repository.
-
 ```bash
-git clone http://github.com/sadihammad219-crypto/multi-agent-tutor
+git clone https://github.com/sadihammad219-crypto/multi-agent-tutor.git
 cd leo-multi-agent-tutor
 ```
 
@@ -215,11 +222,7 @@ The tracker reports execution activity; it does not display an agent's private r
 
 ## Demo
 
-**Demo video:** To be added.
-
-**Screenshots:** To be added.
-
-Once the demo video is uploaded, replace the placeholder above with its public URL. Screenshots can be added in a repository folder such as `assets/` and embedded here using relative Markdown image paths.
+Run the application locally using the setup above, select a topic such as Logistic Regression, complete the quiz, then inspect the evaluation and targeted re-teaching flow. A public demo video and screenshots are not currently included.
 
 ## Future Improvements
 
@@ -233,7 +236,7 @@ Once the demo video is uploaded, replace the placeholder above with its public U
 
 ## Author
 
-**Hammmad Sadi**  
+**Hammad Sadi**  
 AI/ML Engineer
 
 - GitHub: https://github.com/sadihammad219-crypto
